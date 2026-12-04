@@ -1,0 +1,127 @@
+# ---------------------------------------------------------------------------
+# catalog-service — software catalog CRUD (REST, MySQL).
+#   HTTP :3001, engine MySQL, DB catalog_db, lib mysql2.
+#   Core principle: DECENTRALIZED / INDEPENDENT SERVICES — its own data store
+#   (the `mysql` StatefulSet / catalog_db), independently deployable.
+#
+# IMAGE: replace REPLACE_ME with your Docker Hub username. Images are
+# version-tagged 1.0.0 (never :latest).
+#
+# initContainer `wait-shared`: every service's server.js blocks until the file
+# /shared/db-endpoints.env exists (a Floci-era gate). In Kubernetes we satisfy
+# that gate by writing the file ourselves (with only SQS_QUEUE_URL). We do NOT
+# write the per-db *_HOST vars, so the service falls through to DB_HOST/DB_PORT
+# (the in-cluster `mysql` Service). The shared file lives in an emptyDir.
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-service
+  namespace: sap
+  labels:
+    app: catalog-service
+spec:
+  type: ClusterIP
+  selector:
+    app: catalog-service
+  ports:
+    - name: http
+      port: 3001
+      targetPort: 3001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-service
+  namespace: sap
+  labels:
+    app: catalog-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: catalog-service
+  template:
+    metadata:
+      labels:
+        app: catalog-service
+    spec:
+      initContainers:
+        # Create the SQS queue and write /shared/db-endpoints.env so the
+        # service's wait-for-cloud-env gate passes. DB endpoints come from
+        # DB_HOST/DB_PORT env, not from this file.
+        - name: wait-shared
+          image: amazon/aws-cli:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              aws --endpoint-url=http://floci:4566 --region us-east-1 \
+                sqs create-queue --queue-name access-decisions 2>/dev/null || true
+              echo "SQS_QUEUE_URL=http://floci:4566/000000000000/access-decisions" > /shared/db-endpoints.env
+              echo "shared endpoints written"
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              value: "test"
+            - name: AWS_SECRET_ACCESS_KEY
+              value: "test"
+            - name: AWS_DEFAULT_REGION
+              value: "us-east-1"
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+      containers:
+        - name: catalog-service
+          image: REPLACE_ME/catalog-service:1.0.0   # set REPLACE_ME to your Docker Hub user
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3001
+          env:
+            - name: PORT
+              value: "3001"
+            - name: DB_HOST
+              value: "mysql"
+            - name: DB_PORT
+              value: "3306"
+            - name: DB_NAME
+              value: "catalog_db"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: MYSQL_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: MYSQL_ROOT_PASSWORD
+          envFrom:
+            - configMapRef:
+                name: app-config
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "300m"
+              memory: "256Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3001
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3001
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: shared
+          emptyDir: {}

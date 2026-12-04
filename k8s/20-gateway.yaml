@@ -1,0 +1,133 @@
+# ---------------------------------------------------------------------------
+# API Gateway — nginx, the single entry point (Architectural component:
+# API Gateway). Routes /catalog /requests /circuit-status /employees
+# /notifications to the core services, plus its own /health.
+#
+# The nginx.conf below is the exact config from nginx/nginx.conf embedded in a
+# ConfigMap and mounted at /etc/nginx/nginx.conf. Upstreams use the k8s
+# ClusterIP Service names (Service Registry = Kubernetes DNS), identical to the
+# compose service names, so no edits to the config were needed.
+#
+# Exposed via NodePort 30080 -> container 80, so the gateway is reachable from
+# outside the cluster. (On a cloud provider you may switch type to
+# LoadBalancer; port stays 80.)  Equivalent to the compose 8080->80 mapping.
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-config
+  namespace: sap
+data:
+  nginx.conf: |
+    events {}
+
+    http {
+      upstream catalog   { server catalog-service:3001; }
+      upstream access    { server access-service:3002; }
+      upstream employee  { server employee-service:3003; }
+      upstream notif     { server notification-service:3004; }
+
+      server {
+        listen 80;
+
+        location /catalog {
+          proxy_pass http://catalog;
+          proxy_set_header Host $host;
+        }
+
+        location /requests {
+          proxy_pass http://access;
+          proxy_set_header Host $host;
+        }
+
+        location /circuit-status {
+          proxy_pass http://access;
+          proxy_set_header Host $host;
+        }
+
+        location /employees {
+          proxy_pass http://employee;
+          proxy_set_header Host $host;
+        }
+
+        location /notifications {
+          proxy_pass http://notif;
+          proxy_set_header Host $host;
+        }
+
+        location /health {
+          return 200 '{"status":"ok","service":"api-gateway"}';
+          add_header Content-Type application/json;
+        }
+      }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  namespace: sap
+  labels:
+    app: api-gateway
+spec:
+  type: NodePort
+  selector:
+    app: api-gateway
+  ports:
+    - name: http
+      port: 8080         # in-cluster port
+      targetPort: 80     # nginx listens on 80
+      nodePort: 30080    # external: http://<node-ip>:30080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: sap
+  labels:
+    app: api-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: api-gateway
+  template:
+    metadata:
+      labels:
+        app: api-gateway
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+          volumeMounts:
+            - name: nginx-config
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "32Mi"
+            limits:
+              cpu: "200m"
+              memory: "128Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: nginx-config
+          configMap:
+            name: nginx-config

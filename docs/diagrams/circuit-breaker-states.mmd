@@ -1,0 +1,9 @@
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Open: failures ≥ 50% of requests<br/>(or 3000ms timeout)
+    Open --> HalfOpen: after resetTimeout 10000ms
+    HalfOpen --> Closed: trial request succeeds
+    HalfOpen --> Open: trial request fails
+    Closed: Closed\n(requests pass through to catalog)
+    Open: Open\n(fail fast · fallback returns null)
+    HalfOpen: Half-Open\n(single trial request)

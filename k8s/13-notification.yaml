@@ -1,0 +1,118 @@
+# ---------------------------------------------------------------------------
+# notification-service — consumes SQS decisions, stores notifications
+# (async consumer, Postgres).
+#   HTTP :3004, runtime Python 3.11 / FastAPI, DB notification_db.
+#   Polls the `access-decisions` SQS queue every POLL_INTERVAL_MS=3000.
+#   Core principle: DECENTRALIZED / INDEPENDENT SERVICES — own data store
+#   (notification_db) and decoupled from access-service via the async queue.
+#   Polyglot: intentionally different runtime (Python) from other services (Node).
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service
+  namespace: sap
+  labels:
+    app: notification-service
+spec:
+  type: ClusterIP
+  selector:
+    app: notification-service
+  ports:
+    - name: http
+      port: 3004
+      targetPort: 3004
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  namespace: sap
+  labels:
+    app: notification-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notification-service
+  template:
+    metadata:
+      labels:
+        app: notification-service
+    spec:
+      initContainers:
+        - name: wait-shared
+          image: amazon/aws-cli:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              aws --endpoint-url=http://floci:4566 --region us-east-1 \
+                sqs create-queue --queue-name access-decisions 2>/dev/null || true
+              echo "SQS_QUEUE_URL=http://floci:4566/000000000000/access-decisions" > /shared/db-endpoints.env
+              echo "shared endpoints written"
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              value: "test"
+            - name: AWS_SECRET_ACCESS_KEY
+              value: "test"
+            - name: AWS_DEFAULT_REGION
+              value: "us-east-1"
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+      containers:
+        - name: notification-service
+          image: REPLACE_ME/notification-service:1.0.0   # set REPLACE_ME to your Docker Hub user
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3004
+          env:
+            - name: PORT
+              value: "3004"
+            - name: DB_HOST
+              value: "postgres"
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              value: "notification_db"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: POSTGRES_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: POSTGRES_PASSWORD
+          envFrom:
+            - configMapRef:
+                name: app-config   # SQS_ENDPOINT, SQS_QUEUE_URL, AWS_REGION, POLL_INTERVAL_MS
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "300m"
+              memory: "256Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3004
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3004
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: shared
+          emptyDir: {}

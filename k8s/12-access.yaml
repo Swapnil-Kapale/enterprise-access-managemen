@@ -1,0 +1,125 @@
+# ---------------------------------------------------------------------------
+# access-service — access-request workflow, Circuit Breaker, SQS producer,
+# gRPC client (REST + async, Postgres).
+#   HTTP :3002, engine Postgres, DB access_db.
+#   Circuit Breaker (opossum): timeout 3000ms, errorThresholdPercentage 50,
+#   resetTimeout 10000ms, fallback -> null. GET /circuit-status -> {state}.
+#   Communication:
+#     - access -> catalog : REST (axios, CATALOG_SERVICE_URL), breaker-wrapped
+#     - access -> employee: gRPC (EMPLOYEE_GRPC_HOST:EMPLOYEE_GRPC_PORT)
+#     - access -> SQS     : publishes to `access-decisions` (async)
+#
+# replicas: 2  -->  THIS IS THE SELF-HEALING DEMO TARGET.
+#   Demo: `kubectl -n sap delete pod -l app=access-service --field-selector=...`
+#   or delete one pod; the Deployment's ReplicaSet recreates it automatically
+#   back to 2. (Two replicas also keep the API available during the restart.)
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: access-service
+  namespace: sap
+  labels:
+    app: access-service
+spec:
+  type: ClusterIP
+  selector:
+    app: access-service
+  ports:
+    - name: http
+      port: 3002
+      targetPort: 3002
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: access-service
+  namespace: sap
+  labels:
+    app: access-service
+spec:
+  replicas: 2            # self-healing / HA demo target
+  selector:
+    matchLabels:
+      app: access-service
+  template:
+    metadata:
+      labels:
+        app: access-service
+    spec:
+      initContainers:
+        - name: wait-shared
+          image: amazon/aws-cli:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              aws --endpoint-url=http://floci:4566 --region us-east-1 \
+                sqs create-queue --queue-name access-decisions 2>/dev/null || true
+              echo "SQS_QUEUE_URL=http://floci:4566/000000000000/access-decisions" > /shared/db-endpoints.env
+              echo "shared endpoints written"
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              value: "test"
+            - name: AWS_SECRET_ACCESS_KEY
+              value: "test"
+            - name: AWS_DEFAULT_REGION
+              value: "us-east-1"
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+      containers:
+        - name: access-service
+          image: REPLACE_ME/access-service:1.0.0   # set REPLACE_ME to your Docker Hub user
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3002
+          env:
+            - name: PORT
+              value: "3002"
+            - name: DB_HOST
+              value: "postgres"
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              value: "access_db"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: POSTGRES_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: POSTGRES_PASSWORD
+          envFrom:
+            - configMapRef:
+                name: app-config   # CATALOG_SERVICE_URL, EMPLOYEE_GRPC_*, SQS_*, AWS_REGION
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "300m"
+              memory: "256Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3002
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3002
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: shared
+          emptyDir: {}

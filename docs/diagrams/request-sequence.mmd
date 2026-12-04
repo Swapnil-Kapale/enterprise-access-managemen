@@ -1,0 +1,23 @@
+sequenceDiagram
+    autonumber
+    actor U as Client
+    participant GW as nginx Gateway
+    participant A as access-service
+    participant C as catalog-service
+    participant E as employee-service
+    participant Q as SQS (access-decisions)
+    participant N as notification-service
+
+    U->>GW: POST /requests {employee_id, software_id, reason}
+    GW->>A: forward
+    A->>C: REST GET /catalog/:id  (breaker-wrapped, 3000ms)
+    C-->>A: software record (or breaker fallback = null)
+    A->>E: gRPC GetEmployee(employee_id)
+    E-->>A: employee record
+    A->>A: persist request (Postgres access_db, status=pending)
+    A-->>GW: 201 Created {request, employee, software}
+    GW-->>U: 201 Created
+    Note over A,Q: Later — manager approves/rejects
+    A-)Q: publish decision (async)
+    Q--)N: poll every 3s, deliver decision
+    N->>N: persist notification (Postgres notification_db)

@@ -1,0 +1,127 @@
+# ---------------------------------------------------------------------------
+# employee-service — employee directory (REST + gRPC, Postgres).
+#   HTTP :3003 and gRPC :50051, engine Postgres, DB employee_db.
+#   employee.proto: EmployeeService.GetEmployee — called by access-service.
+#   Core principle: DECENTRALIZED / INDEPENDENT SERVICES — own data store
+#   (employee_db on the `postgres` StatefulSet).
+#
+# The Service exposes BOTH ports: 3003 (http, used by health/readiness and
+# nginx /employees) and 50051 (grpc, used by access-service gRPC client).
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: employee-service
+  namespace: sap
+  labels:
+    app: employee-service
+spec:
+  type: ClusterIP
+  selector:
+    app: employee-service
+  ports:
+    - name: http
+      port: 3003
+      targetPort: 3003
+    - name: grpc
+      port: 50051
+      targetPort: 50051
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: employee-service
+  namespace: sap
+  labels:
+    app: employee-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: employee-service
+  template:
+    metadata:
+      labels:
+        app: employee-service
+    spec:
+      initContainers:
+        - name: wait-shared
+          image: amazon/aws-cli:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              aws --endpoint-url=http://floci:4566 --region us-east-1 \
+                sqs create-queue --queue-name access-decisions 2>/dev/null || true
+              echo "SQS_QUEUE_URL=http://floci:4566/000000000000/access-decisions" > /shared/db-endpoints.env
+              echo "shared endpoints written"
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              value: "test"
+            - name: AWS_SECRET_ACCESS_KEY
+              value: "test"
+            - name: AWS_DEFAULT_REGION
+              value: "us-east-1"
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+      containers:
+        - name: employee-service
+          image: REPLACE_ME/employee-service:1.0.0   # set REPLACE_ME to your Docker Hub user
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3003
+            - name: grpc
+              containerPort: 50051
+          env:
+            - name: PORT
+              value: "3003"
+            - name: GRPC_PORT
+              value: "50051"
+            - name: DB_HOST
+              value: "postgres"
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              value: "employee_db"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: POSTGRES_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: POSTGRES_PASSWORD
+          envFrom:
+            - configMapRef:
+                name: app-config
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "300m"
+              memory: "256Mi"
+          # Probes hit the REST /health on 3003; gRPC comes up alongside it.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3003
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3003
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: shared
+          emptyDir: {}

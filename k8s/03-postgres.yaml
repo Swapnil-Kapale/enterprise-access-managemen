@@ -1,0 +1,113 @@
+# ---------------------------------------------------------------------------
+# PostgreSQL — ONE StatefulSet hosting the three Postgres databases used by
+# access-service, employee-service and notification-service.
+#
+# The three databases (access_db, employee_db, notification_db) are created at
+# first boot by an init script mounted into /docker-entrypoint-initdb.d (the
+# postgres image runs every *.sql there once, when the data dir is empty).
+# A single PVC (via volumeClaimTemplates) gives durable storage.
+#
+# Service name `postgres` (ClusterIP :5432) is what the ConfigMap/Deployments
+# use as DB_HOST for the three Postgres services.
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-initdb
+  namespace: sap
+data:
+  init-databases.sql: |
+    -- The POSTGRES_DB env is not set, so the default `postgres` db is created
+    -- by the image. Here we add the three application databases.
+    CREATE DATABASE access_db;
+    CREATE DATABASE employee_db;
+    CREATE DATABASE notification_db;
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: sap
+  labels:
+    app: postgres
+spec:
+  clusterIP: None        # headless — standard for a StatefulSet
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: sap
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: POSTGRES_PASSWORD
+            # Keep the PG data in a subdir so the volume root (lost+found on
+            # some provisioners) does not confuse initdb.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+            - name: initdb
+              mountPath: /docker-entrypoint-initdb.d
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U postgres"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U postgres"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: initdb
+          configMap:
+            name: postgres-initdb
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

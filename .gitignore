@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Env & secrets (commit .env.example, never .env)
+.env
+**/.env
+!.env.example
+!**/.env.example
+
+# Next.js / frontend build output
+frontend/.next/
+frontend/out/
+frontend/.turbo/
+
+# Logs & OS cruft
+*.log
+npm-debug.log*
+.DS_Store
+
+# Editor
+.vscode/
+.idea/
+
+# Local k8s / docker scratch
+*.tmp

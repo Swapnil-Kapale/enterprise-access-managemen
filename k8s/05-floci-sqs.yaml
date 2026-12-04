@@ -1,0 +1,66 @@
+# ---------------------------------------------------------------------------
+# Floci — local AWS emulator, used HERE ONLY for SQS (the one emulated
+# external cloud dependency). The databases are real in-cluster StatefulSets
+# (postgres / mysql), so Floci's RDS feature is not used in Kubernetes.
+#
+# access-service publishes access decisions to the `access-decisions` queue;
+# notification-service polls that queue. Both read SQS_ENDPOINT (http://floci:4566)
+# and SQS_QUEUE_URL from app-config.
+#
+# NOTE: this is the single emulated external dependency in the cluster.
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: floci
+  namespace: sap
+  labels:
+    app: floci
+spec:
+  type: ClusterIP
+  selector:
+    app: floci
+  ports:
+    - name: sqs
+      port: 4566
+      targetPort: 4566
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: floci
+  namespace: sap
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: floci
+  template:
+    metadata:
+      labels:
+        app: floci
+    spec:
+      containers:
+        - name: floci
+          image: floci/floci:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: sqs
+              containerPort: 4566
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          readinessProbe:
+            tcpSocket:
+              port: 4566
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 4566
+            initialDelaySeconds: 15
+            periodSeconds: 10

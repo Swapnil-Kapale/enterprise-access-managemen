@@ -1,0 +1,13 @@
+# ---------------------------------------------------------------------------
+# Namespace for the entire SAP Internal Software Access Management System.
+# Every other manifest sets metadata.namespace: sap so all resources land here.
+#
+#   kubectl apply -f k8s/
+#   kubectl get all -n sap
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sap
+  labels:
+    app.kubernetes.io/part-of: sap-access-management

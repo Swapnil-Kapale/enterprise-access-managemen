@@ -1,0 +1,943 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SAP Access Management — Live Monitor</title>
+<style>
+  :root {
+    --bg: #0a0e1a;
+    --surface: #111827;
+    --surface2: #1a2235;
+    --border: #1e3a5f;
+    --text: #e2e8f0;
+    --text-dim: #64748b;
+    --blue: #2563eb;
+    --blue-light: #60a5fa;
+    --green: #16a34a;
+    --green-light: #4ade80;
+    --purple: #9333ea;
+    --purple-light: #c084fc;
+    --teal: #0891b2;
+    --teal-light: #22d3ee;
+    --red: #dc2626;
+    --red-light: #f87171;
+    --orange: #d97706;
+    --orange-light: #fbbf24;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace;
+    font-size: 12px;
+    overflow: hidden;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 20px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .logo {
+    display: flex; align-items: center; gap: 10px;
+    font-size: 14px; font-weight: 700; letter-spacing: 0.05em;
+  }
+  .logo-diamond {
+    width: 24px; height: 24px;
+    background: linear-gradient(135deg, var(--blue), var(--purple));
+    clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+  }
+  .header-stats { display: flex; gap: 20px; align-items: center; }
+  .stat-pill {
+    display: flex; align-items: center; gap: 6px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 4px 12px;
+    font-size: 11px;
+  }
+  .stat-dot { width: 6px; height: 6px; border-radius: 50%; }
+  .stat-dot.green  { background: var(--green-light); box-shadow: 0 0 6px var(--green-light); }
+  .stat-dot.blue   { background: var(--blue-light);  box-shadow: 0 0 6px var(--blue-light); }
+  .stat-dot.teal   { background: var(--teal-light);  box-shadow: 0 0 6px var(--teal-light); }
+  .conn-status { font-size: 10px; color: var(--text-dim); }
+  .conn-status.live { color: var(--green-light); }
+
+  .main {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  #canvas-wrap {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+  }
+
+  canvas#iso { display: block; }
+
+  #tooltip {
+    position: absolute;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 11px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s;
+    max-width: 220px;
+    z-index: 100;
+  }
+  #tooltip.visible { opacity: 1; }
+  #tooltip .tt-title { font-weight: 700; color: var(--text); margin-bottom: 4px; }
+  #tooltip .tt-row { color: var(--text-dim); margin-top: 2px; }
+  #tooltip .tt-row span { color: var(--text); }
+
+  #log-panel {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    height: 0;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    transition: height 0.3s ease;
+    overflow: hidden;
+    z-index: 50;
+  }
+  #log-panel.open { height: 220px; }
+  #log-panel-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border);
+    font-size: 11px; font-weight: 700;
+  }
+  #log-panel-close { cursor: pointer; color: var(--text-dim); padding: 2px 6px; border-radius: 4px; }
+  #log-panel-close:hover { background: var(--surface2); color: var(--text); }
+  #log-list {
+    overflow-y: auto;
+    height: calc(100% - 36px);
+    padding: 8px 16px;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .log-entry { display: flex; gap: 10px; align-items: flex-start; animation: fadeSlideUp 0.2s ease; }
+  .log-ts { color: var(--text-dim); flex-shrink: 0; font-size: 10px; }
+  .log-line { color: var(--green-light); font-size: 11px; word-break: break-all; }
+  .log-line.err { color: var(--red-light); }
+
+  .sidebar {
+    width: 320px;
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .sidebar-tabs { display: flex; border-bottom: 1px solid var(--border); }
+  .tab-btn {
+    flex: 1; padding: 10px 0; text-align: center;
+    cursor: pointer; font-size: 11px; font-weight: 600;
+    color: var(--text-dim);
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-dim); font-family: inherit;
+    transition: color 0.2s, border-color 0.2s;
+  }
+  .tab-btn.active { color: var(--blue-light); border-bottom-color: var(--blue); }
+
+  .tab-pane { display: none; flex-direction: column; flex: 1; overflow: hidden; }
+  .tab-pane.active { display: flex; }
+
+  #event-feed {
+    flex: 1; overflow-y: auto;
+    padding: 8px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .event-card {
+    background: var(--surface2);
+    border-radius: 6px;
+    padding: 7px 10px;
+    border-left: 3px solid var(--blue);
+    animation: fadeSlideUp 0.25s ease;
+  }
+  .event-card.rest    { border-color: var(--blue); }
+  .event-card.grpc    { border-color: var(--purple); }
+  .event-card.sqs     { border-color: var(--teal); }
+  .event-card.circuit { border-color: var(--orange); }
+  .event-card.docker  { border-color: var(--red); }
+  .event-row { display: flex; align-items: center; justify-content: space-between; }
+  .event-service {
+    font-size: 10px; font-weight: 700;
+    padding: 1px 5px; border-radius: 4px;
+    background: rgba(37,99,235,0.15); color: var(--blue-light);
+  }
+  .event-service.catalog      { background: rgba(37,99,235,0.15);  color: var(--blue-light); }
+  .event-service.access       { background: rgba(147,51,234,0.15); color: var(--purple-light); }
+  .event-service.employee     { background: rgba(16,163,74,0.15);  color: var(--green-light); }
+  .event-service.notification { background: rgba(8,145,178,0.15);  color: var(--teal-light); }
+  .event-time { color: var(--text-dim); font-size: 10px; }
+  .event-label { margin-top: 3px; color: var(--text-dim); font-size: 10px; }
+  .event-label span { color: var(--text); }
+
+  #scenarios-pane {
+    padding: 12px;
+    gap: 10px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .scenario-card {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+  }
+  .scenario-card:hover { border-color: var(--blue); background: rgba(37,99,235,0.08); }
+  .scenario-card.running { border-color: var(--orange); animation: pulse-border 1s infinite; }
+  .sc-title { font-size: 12px; font-weight: 700; margin-bottom: 4px; color: var(--text); }
+  .sc-desc  { font-size: 10px; color: var(--text-dim); line-height: 1.5; }
+  .sc-badge {
+    display: inline-block; margin-top: 6px; margin-right: 4px;
+    padding: 1px 7px; border-radius: 10px; font-size: 10px; font-weight: 600;
+  }
+  .sc-badge.rest  { background: rgba(37,99,235,0.2); color: var(--blue-light); }
+  .sc-badge.grpc  { background: rgba(147,51,234,0.2); color: var(--purple-light); }
+  .sc-badge.sqs   { background: rgba(8,145,178,0.2); color: var(--teal-light); }
+  .sc-badge.cb    { background: rgba(217,119,6,0.2); color: var(--orange-light); }
+
+  #narration {
+    padding: 8px 12px;
+    background: var(--surface2);
+    border-top: 1px solid var(--border);
+    color: var(--teal-light);
+    font-size: 11px;
+    min-height: 36px;
+    display: flex; align-items: center;
+  }
+
+  #metrics-pane {
+    padding: 12px;
+    gap: 10px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .metric-card {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .metric-label { font-size: 10px; color: var(--text-dim); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.08em; }
+  .metric-value { font-size: 28px; font-weight: 700; color: var(--text); }
+  .metric-value.green  { color: var(--green-light); }
+  .metric-value.blue   { color: var(--blue-light); }
+  .metric-value.teal   { color: var(--teal-light); }
+  .metric-sub { font-size: 10px; color: var(--text-dim); margin-top: 3px; }
+
+  .circuit-indicator {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .circuit-lamp {
+    width: 14px; height: 14px; border-radius: 50%;
+    background: var(--green-light);
+    box-shadow: 0 0 10px var(--green-light);
+    transition: background 0.4s, box-shadow 0.4s;
+  }
+  .circuit-lamp.open      { background: var(--red-light);    box-shadow: 0 0 10px var(--red-light); }
+  .circuit-lamp.half-open { background: var(--orange-light); box-shadow: 0 0 10px var(--orange-light); }
+  .circuit-state { font-weight: 700; }
+  .circuit-state.closed    { color: var(--green-light); }
+  .circuit-state.open      { color: var(--red-light); }
+  .circuit-state.half-open { color: var(--orange-light); }
+
+  .sqs-bar-wrap {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .sqs-bar-track { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin-top: 8px; }
+  .sqs-bar-fill {
+    height: 100%; background: var(--teal);
+    border-radius: 3px;
+    transition: width 0.6s ease;
+    box-shadow: 0 0 8px var(--teal);
+  }
+
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 8px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--border);
+  }
+  .legend-item { display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--text-dim); }
+  .legend-line { width: 20px; height: 2px; border-radius: 1px; }
+
+  @keyframes fadeSlideUp {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes pulse-border {
+    0%, 100% { border-color: var(--orange); }
+    50%       { border-color: var(--orange-light); }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-diamond"></div>
+    SAP ACCESS MANAGEMENT
+    <span style="color:var(--text-dim);font-weight:400;font-size:11px">/ Live Monitor</span>
+  </div>
+  <div class="header-stats">
+    <div class="stat-pill"><div class="stat-dot green"></div><span id="hdr-healthy">0</span>&nbsp;healthy</div>
+    <div class="stat-pill"><div class="stat-dot blue"></div><span id="hdr-requests">0</span>&nbsp;requests</div>
+    <div class="stat-pill"><div class="stat-dot teal"></div>SQS:&nbsp;<span id="hdr-sqs">0</span></div>
+    <span class="conn-status" id="conn-status">connecting…</span>
+  </div>
+</header>
+
+<div class="main">
+  <div id="canvas-wrap">
+    <canvas id="iso"></canvas>
+
+    <div id="tooltip">
+      <div class="tt-title" id="tt-title"></div>
+      <div class="tt-row">Status: <span id="tt-status"></span></div>
+      <div class="tt-row">Protocol: <span id="tt-proto"></span></div>
+      <div class="tt-row" style="margin-top:4px;font-size:10px;color:var(--teal-light)">Click to view live logs</div>
+    </div>
+
+    <div id="log-panel">
+      <div id="log-panel-header">
+        <span id="log-panel-title">Logs</span>
+        <span id="log-panel-close">✕ close</span>
+      </div>
+      <div id="log-list"></div>
+    </div>
+  </div>
+
+  <div class="sidebar">
+    <div class="sidebar-tabs">
+      <button class="tab-btn active" data-tab="events">Events</button>
+      <button class="tab-btn" data-tab="scenarios">Scenarios</button>
+      <button class="tab-btn" data-tab="metrics">Metrics</button>
+    </div>
+
+    <div class="tab-pane active" id="tab-events">
+      <div id="event-feed"></div>
+      <div class="legend">
+        <div class="legend-item"><div class="legend-line" style="background:#2563eb"></div>REST</div>
+        <div class="legend-item"><div class="legend-line" style="background:#9333ea"></div>gRPC</div>
+        <div class="legend-item"><div class="legend-line" style="background:#0891b2"></div>SQS</div>
+        <div class="legend-item"><div class="legend-line" style="background:#d97706"></div>Circuit</div>
+        <div class="legend-item"><div class="legend-line" style="background:#dc2626"></div>Docker</div>
+      </div>
+    </div>
+
+    <div class="tab-pane" id="tab-scenarios">
+      <div id="scenarios-pane">
+        <div class="scenario-card" id="sc-normal" onclick="runScenario('normal', this)">
+          <div class="sc-title">Normal Flow</div>
+          <div class="sc-desc">Submit a real access request end-to-end: Access → Catalog (REST) → Employee (gRPC) → SQS → Notification.</div>
+          <span class="sc-badge rest">REST</span>
+          <span class="sc-badge grpc">gRPC</span>
+          <span class="sc-badge sqs">SQS</span>
+        </div>
+        <div class="scenario-card" id="sc-circuit-breaker" onclick="runScenario('circuit-breaker', this)">
+          <div class="sc-title">Circuit Breaker</div>
+          <div class="sc-desc">Stops catalog-service, sends failing requests until circuit opens, then restarts — watch it self-heal in real time.</div>
+          <span class="sc-badge cb">opossum</span>
+          <span class="sc-badge rest">REST</span>
+        </div>
+        <div class="scenario-card" id="sc-self-heal" onclick="runScenario('self-heal', this)">
+          <div class="sc-title">Self-Healing</div>
+          <div class="sc-desc">Sends load then restarts access-service. Watch the node go red and recover.</div>
+          <span class="sc-badge cb">Docker restart</span>
+        </div>
+        <div class="scenario-card" id="sc-load" onclick="runScenario('load', this)">
+          <div class="sc-title">Load Test</div>
+          <div class="sc-desc">Fires 10 access requests across all employees and software. Watch packets animate across the graph.</div>
+          <span class="sc-badge rest">×10 requests</span>
+        </div>
+      </div>
+      <div id="narration">▶ System ready.</div>
+    </div>
+
+    <div class="tab-pane" id="tab-metrics">
+      <div id="metrics-pane">
+        <div class="circuit-indicator">
+          <div class="circuit-lamp" id="circuit-lamp"></div>
+          <div>Circuit Breaker: <span class="circuit-state closed" id="circuit-state">CLOSED</span></div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Total Requests</div>
+          <div class="metric-value blue" id="m-total">0</div>
+          <div class="metric-sub">access requests processed</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Approved</div>
+          <div class="metric-value green" id="m-approved">0</div>
+        </div>
+        <div class="sqs-bar-wrap">
+          <div class="metric-label">SQS Queue Depth</div>
+          <div class="metric-value teal" id="m-sqs">0</div>
+          <div class="sqs-bar-track"><div class="sqs-bar-fill" id="sqs-bar" style="width:0%"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+//  ISOMETRIC CANVAS ENGINE
+// ═══════════════════════════════════════════════════════════════
+
+const canvas = document.getElementById('iso');
+const ctx    = canvas.getContext('2d');
+const wrap   = document.getElementById('canvas-wrap');
+
+const NODES = [
+  { id: 'nginx',                label: 'API Gateway',   sublabel: 'nginx',          icon: 'GW', color: '#94a3b8', glow: 'rgba(148,163,184,0.4)', protocols: ['HTTP'], ix: 1, iy: 0 },
+  { id: 'access-service',       label: 'Access',        sublabel: 'REST+gRPC+SQS',  icon: 'AC', color: '#9333ea', glow: 'rgba(147,51,234,0.5)',  protocols: ['REST','gRPC','SQS'], ix: 3, iy: 1 },
+  { id: 'catalog-service',      label: 'Catalog',       sublabel: 'MySQL (Floci)',   icon: 'CA', color: '#2563eb', glow: 'rgba(37,99,235,0.5)',   protocols: ['REST'], ix: 1, iy: 2 },
+  { id: 'employee-service',     label: 'Employee',      sublabel: 'PostgreSQL+gRPC', icon: 'EM', color: '#16a34a', glow: 'rgba(22,163,74,0.5)',   protocols: ['gRPC'], ix: 5, iy: 2 },
+  { id: 'notification-service', label: 'Notification',  sublabel: 'SQS consumer',   icon: 'NT', color: '#0891b2', glow: 'rgba(8,145,178,0.5)',   protocols: ['SQS'],  ix: 3, iy: 3 },
+  { id: 'floci',                label: 'Floci',         sublabel: 'SQS + RDS',       icon: 'FL', color: '#d97706', glow: 'rgba(217,119,6,0.5)',   protocols: ['AWS'],  ix: 5, iy: 0 },
+];
+
+const CONNECTIONS = [
+  { from: 'nginx',         to: 'access-service',      proto: 'REST', color: '#2563eb' },
+  { from: 'access-service', to: 'catalog-service',    proto: 'REST', color: '#2563eb' },
+  { from: 'access-service', to: 'employee-service',   proto: 'gRPC', color: '#9333ea' },
+  { from: 'access-service', to: 'floci',              proto: 'SQS',  color: '#0891b2' },
+  { from: 'floci',          to: 'notification-service', proto: 'SQS', color: '#0891b2' },
+];
+
+NODES.forEach(n => { n.health = 'ok'; n.anim = { pulse: 0, error: 0, activity: 0 }; });
+
+let CW, CH, TW, TH, OX, OY;
+const pos = {};
+const particles = [];
+let hoveredNode = null;
+let selectedNode = null;
+
+function resize() {
+  CW = wrap.clientWidth;
+  CH = wrap.clientHeight - document.getElementById('log-panel').offsetHeight;
+  canvas.width  = CW;
+  canvas.height = wrap.clientHeight;
+  TW = Math.min(CW, CH) * 0.19;
+  TH = TW * 0.5;
+  OX = CW * 0.35;
+  OY = CH * 0.15;
+  NODES.forEach(n => {
+    pos[n.id] = {
+      x: OX + (n.ix - n.iy) * TW * 0.5,
+      y: OY + (n.ix + n.iy) * TH * 0.5,
+    };
+  });
+}
+
+function shade(hex, pct) {
+  const r = parseInt(hex.slice(1,3),16), g = parseInt(hex.slice(3,5),16), b = parseInt(hex.slice(5,7),16);
+  const f = 1 + pct/100;
+  return `rgb(${clamp(r*f)},${clamp(g*f)},${clamp(b*f)})`;
+}
+function clamp(v) { return Math.max(0, Math.min(255, Math.round(v))); }
+
+function hexPath(x, y, r) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = Math.PI/3*i - Math.PI/6;
+    i === 0 ? ctx.moveTo(x+r*Math.cos(a), y+r*Math.sin(a)) : ctx.lineTo(x+r*Math.cos(a), y+r*Math.sin(a));
+  }
+  ctx.closePath();
+}
+
+function drawGrid() {
+  for (let ix = 0; ix < 8; ix++) for (let iy = 0; iy < 6; iy++) {
+    const x = OX + (ix-iy)*TW*0.5;
+    const y = OY + (ix+iy)*TH*0.5;
+    ctx.beginPath();
+    ctx.arc(x, y, 1.5, 0, Math.PI*2);
+    ctx.fillStyle = 'rgba(30,58,95,0.55)';
+    ctx.fill();
+  }
+}
+
+function drawConnection(c, t) {
+  const a = pos[c.from], b = pos[c.to];
+  if (!a || !b) return;
+  const na = NODES.find(n=>n.id===c.from), nb = NODES.find(n=>n.id===c.to);
+  const active = na?.health === 'ok' && nb?.health === 'ok';
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  if (active) {
+    ctx.strokeStyle = c.color;
+    ctx.globalAlpha = 0.35;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6,8]);
+    ctx.lineDashOffset = -(t*20)%28;
+  } else {
+    ctx.strokeStyle = '#1e3a5f';
+    ctx.globalAlpha = 0.25;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3,10]);
+  }
+  ctx.stroke();
+  if (active) {
+    ctx.setLineDash([]);
+    ctx.font = '8px SF Mono,monospace';
+    ctx.fillStyle = c.color;
+    ctx.globalAlpha = 0.65;
+    ctx.textAlign = 'center';
+    ctx.fillText(c.proto, (a.x+b.x)/2, (a.y+b.y)/2 - 7);
+  }
+  ctx.restore();
+}
+
+function drawNode(node, t) {
+  const { x, y } = pos[node.id];
+  const an = node.anim;
+  const ok = node.health === 'ok';
+  const hov = hoveredNode === node.id;
+  const sel = selectedNode === node.id;
+
+  if (!ok) an.error = Math.min(an.error+0.08, 1);
+  else     an.error = Math.max(an.error-0.03, 0);
+  if (an.activity > 0) an.activity = Math.max(an.activity-0.025, 0);
+
+  const baseColor = ok ? node.color : '#dc2626';
+  const r = hov || sel ? 36 : 30;
+  const yt = y - 8; // top face y
+
+  // Glow halo
+  if (ok) {
+    const pr = r + 10 + Math.sin(t*2+node.ix)*4;
+    ctx.save();
+    hexPath(x, yt, pr);
+    const gr = ctx.createRadialGradient(x,yt,r,x,yt,pr+8);
+    gr.addColorStop(0, node.glow);
+    gr.addColorStop(1, 'transparent');
+    ctx.fillStyle = gr;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Activity ring
+  if (an.activity > 0.05) {
+    ctx.save();
+    hexPath(x, yt, r + 20*(1-an.activity));
+    ctx.strokeStyle = baseColor;
+    ctx.globalAlpha = an.activity*0.75;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Shadow
+  ctx.save();
+  hexPath(x+3, y+5, r);
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fill();
+  ctx.restore();
+
+  const depth = 14;
+  const topColor   = baseColor;
+  const leftColor  = shade(baseColor, -40);
+  const rightColor = shade(baseColor, -60);
+
+  // Left face — bottom-left side
+  ctx.save();
+  ctx.beginPath();
+  const pts = Array.from({length:6}, (_,i) => {
+    const a = Math.PI/3*i - Math.PI/6;
+    return { x: x+r*Math.cos(a), y: yt+r*Math.sin(a) };
+  });
+  // indices 3,4,5 are the bottom-left half
+  ctx.moveTo(pts[3].x, pts[3].y);
+  ctx.lineTo(pts[3].x, pts[3].y+depth);
+  ctx.lineTo(pts[5].x, pts[5].y+depth);
+  ctx.lineTo(pts[5].x, pts[5].y);
+  ctx.closePath();
+  ctx.fillStyle = leftColor;
+  ctx.globalAlpha = 0.9;
+  ctx.fill();
+  ctx.restore();
+
+  // Right face — bottom-right side
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  ctx.lineTo(pts[0].x, pts[0].y+depth);
+  ctx.lineTo(pts[2].x, pts[2].y+depth);
+  ctx.lineTo(pts[2].x, pts[2].y);
+  ctx.closePath();
+  ctx.fillStyle = rightColor;
+  ctx.globalAlpha = 0.9;
+  ctx.fill();
+  ctx.restore();
+
+  // Top face
+  ctx.save();
+  hexPath(x, yt, r);
+  ctx.fillStyle = topColor;
+  ctx.globalAlpha = hov||sel ? 1 : 0.9;
+  ctx.fill();
+  if (sel) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; }
+  else     { ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.lineWidth = 1; }
+  ctx.stroke();
+  ctx.restore();
+
+  // Error overlay
+  if (an.error > 0) {
+    ctx.save();
+    hexPath(x, yt, r);
+    ctx.fillStyle = `rgba(220,38,38,${an.error*0.5})`;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Icon
+  ctx.save();
+  ctx.font = `bold ${r*0.42}px SF Mono,monospace`;
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(node.icon, x, yt);
+  ctx.restore();
+
+  // Status dot
+  const dc = ok ? '#4ade80' : '#f87171';
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x + r*0.68, yt - r*0.68, 5, 0, Math.PI*2);
+  ctx.fillStyle = dc;
+  ctx.shadowColor = dc; ctx.shadowBlur = 8;
+  ctx.fill();
+  ctx.restore();
+
+  // Label
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.font = `bold 11px SF Mono,monospace`;
+  ctx.fillStyle = ok ? '#e2e8f0' : '#fca5a5';
+  ctx.fillText(node.label, x, y+r+10);
+  ctx.font = '9px SF Mono,monospace';
+  ctx.fillStyle = '#64748b';
+  ctx.fillText(node.sublabel, x, y+r+22);
+  ctx.restore();
+}
+
+function lerp(a, b, t) { return a + (b-a)*t; }
+
+function spawnParticle(fromId, toId, color, label) {
+  const a = pos[fromId], b = pos[toId];
+  if (!a || !b) return;
+  particles.push({ x:a.x, y:a.y, tx:b.x, ty:b.y, color, label:label||'', progress:0, speed:0.013+Math.random()*0.007, size:5 });
+}
+
+function tickParticles() {
+  for (let i=particles.length-1; i>=0; i--) {
+    const p = particles[i];
+    p.x = lerp(p.x, p.tx, p.speed*2.5);
+    p.y = lerp(p.y, p.ty, p.speed*2.5);
+    p.progress += p.speed;
+    if (p.progress >= 0.98) {
+      const tgt = NODES.find(n => pos[n.id] && Math.abs(pos[n.id].x-p.tx)<2 && Math.abs(pos[n.id].y-p.ty)<2);
+      if (tgt) tgt.anim.activity = 1;
+      particles.splice(i,1);
+    }
+  }
+}
+
+function drawParticles() {
+  particles.forEach(p => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI*2);
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color; ctx.shadowBlur = 14;
+    ctx.fill();
+    ctx.restore();
+    if (p.label && p.progress > 0.1 && p.progress < 0.9) {
+      ctx.save();
+      ctx.font = '8px SF Mono,monospace';
+      ctx.fillStyle = p.color;
+      ctx.textAlign = 'center';
+      ctx.fillText(p.label, p.x, p.y-10);
+      ctx.restore();
+    }
+  });
+}
+
+let startT = performance.now();
+
+function render() {
+  const t = (performance.now() - startT) / 1000;
+  ctx.clearRect(0,0,CW,CH);
+  const bg = ctx.createLinearGradient(0,0,0,CH);
+  bg.addColorStop(0,'#080c16');
+  bg.addColorStop(1,'#0d1424');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0,0,CW,CH);
+  drawGrid();
+  CONNECTIONS.forEach(c => drawConnection(c,t));
+  NODES.forEach(n => drawNode(n,t));
+  tickParticles();
+  drawParticles();
+  requestAnimationFrame(render);
+}
+
+// ── Interaction ───────────────────────────────────────────────
+
+function hitTest(mx, my) {
+  for (const n of NODES) {
+    const p = pos[n.id];
+    const dx = mx-p.x, dy = my-(p.y-8);
+    if (Math.sqrt(dx*dx+dy*dy) < 36) return n.id;
+  }
+  return null;
+}
+
+canvas.addEventListener('mousemove', e => {
+  const r = canvas.getBoundingClientRect();
+  const mx = e.clientX-r.left, my = e.clientY-r.top;
+  const hit = hitTest(mx, my);
+  hoveredNode = hit;
+  canvas.style.cursor = hit ? 'pointer' : 'default';
+  const tt = document.getElementById('tooltip');
+  if (hit) {
+    const n = NODES.find(x=>x.id===hit);
+    document.getElementById('tt-title').textContent = `${n.label} (${n.id})`;
+    const st = document.getElementById('tt-status');
+    st.textContent = n.health.toUpperCase();
+    st.style.color = n.health==='ok' ? 'var(--green-light)' : 'var(--red-light)';
+    document.getElementById('tt-proto').textContent = n.protocols.join(', ');
+    let tx = mx+16, ty = my-20;
+    if (tx+230 > CW) tx -= 250;
+    tt.style.left = tx+'px'; tt.style.top = ty+'px';
+    tt.classList.add('visible');
+  } else { tt.classList.remove('visible'); }
+});
+
+canvas.addEventListener('click', e => {
+  const r = canvas.getBoundingClientRect();
+  const hit = hitTest(e.clientX-r.left, e.clientY-r.top);
+  if (hit) { selectedNode = hit; openLogPanel(hit); }
+  else      { selectedNode = null; closeLogPanel(); }
+});
+
+// ── Log panel ─────────────────────────────────────────────────
+
+let logESS = null;
+
+function openLogPanel(svcId) {
+  const panel = document.getElementById('log-panel');
+  const list  = document.getElementById('log-list');
+  const title = document.getElementById('log-panel-title');
+  const n = NODES.find(x=>x.id===svcId);
+  title.textContent = `Logs: ${n?.label || svcId}`;
+  title.style.color = n?.color || '#e2e8f0';
+  list.innerHTML = '';
+  panel.classList.add('open');
+  if (logESS) { logESS.close(); logESS = null; }
+  logESS = new EventSource(`/api/logs/${svcId}`);
+  logESS.onmessage = ev => { try { const d = JSON.parse(ev.data); appendLog(list, d.ts, d.line); } catch {} };
+}
+
+function appendLog(list, ts, line) {
+  const time = ts ? new Date(ts).toLocaleTimeString() : '';
+  const d = document.createElement('div');
+  d.className = 'log-entry';
+  const isErr = /error|Error|ERROR|fail|FAIL/i.test(line);
+  d.innerHTML = `<span class="log-ts">${time}</span><span class="log-line${isErr?' err':''}">${esc(line)}</span>`;
+  list.appendChild(d);
+  list.scrollTop = list.scrollHeight;
+  if (list.children.length > 200) list.children[0].remove();
+}
+
+function closeLogPanel() {
+  document.getElementById('log-panel').classList.remove('open');
+  if (logESS) { logESS.close(); logESS = null; }
+}
+
+document.getElementById('log-panel-close').addEventListener('click', () => { closeLogPanel(); selectedNode = null; });
+
+function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+// ── SSE ───────────────────────────────────────────────────────
+
+let reqTotal = 0;
+
+function connect() {
+  const es = new EventSource('/api/events');
+
+  es.onopen = () => {
+    document.getElementById('conn-status').textContent = '● live';
+    document.getElementById('conn-status').className = 'conn-status live';
+  };
+  es.onerror = () => {
+    document.getElementById('conn-status').textContent = 'reconnecting…';
+    document.getElementById('conn-status').className = 'conn-status';
+  };
+
+  es.addEventListener('health', ev => {
+    const h = JSON.parse(ev.data);
+    let cnt = 0;
+    Object.entries(h).forEach(([svc, status]) => {
+      const n = NODES.find(x=>x.id===svc);
+      if (n) { n.health = status; if (status==='ok') cnt++; }
+    });
+    document.getElementById('hdr-healthy').textContent = cnt;
+  });
+
+  es.addEventListener('service-event', ev => {
+    const e = JSON.parse(ev.data);
+    addCard(e, 'rest');
+    const n = NODES.find(x=>x.id===e.service);
+    if (n) n.anim.activity = 1;
+    reqTotal++;
+    document.getElementById('hdr-requests').textContent = reqTotal;
+  });
+
+  es.addEventListener('call-event', ev => {
+    const e = JSON.parse(ev.data);
+    const type = e.protocol==='gRPC'?'grpc':e.protocol==='SQS'?'sqs':'rest';
+    addCard(e, type);
+    const cm = { REST:'#2563eb', gRPC:'#9333ea', SQS:'#0891b2', AWS:'#d97706' };
+    spawnParticle(e.from, e.to, cm[e.protocol]||'#94a3b8', e.protocol);
+  });
+
+  es.addEventListener('sqs-event', ev => {
+    const e = JSON.parse(ev.data);
+    addCard(e, 'sqs');
+    if (e.direction==='publish') spawnParticle('access-service','floci','#0891b2','SQS');
+    if (e.direction==='consume') spawnParticle('floci','notification-service','#0891b2','SQS');
+  });
+
+  es.addEventListener('circuit', ev => {
+    const { state } = JSON.parse(ev.data);
+    updateCircuit(state);
+    addCard({ service:'access-service', label: state }, 'circuit');
+    if (state==='open') NODES.find(n=>n.id==='access-service').anim.error = 1;
+  });
+
+  es.addEventListener('docker-event', ev => {
+    const { container, action } = JSON.parse(ev.data);
+    addCard({ service: container, action }, 'docker');
+    const n = NODES.find(x=>x.id===container);
+    if (!n) return;
+    if (['stop','die','kill','pause'].includes(action)) { n.health = 'error'; n.anim.error = 1; }
+    else if (['start','restart','unpause'].includes(action)) { n.health = 'ok'; n.anim.activity = 1; }
+  });
+
+  es.addEventListener('sqs', ev => {
+    const { depth } = JSON.parse(ev.data);
+    document.getElementById('hdr-sqs').textContent = depth;
+    document.getElementById('m-sqs').textContent   = depth;
+    document.getElementById('sqs-bar').style.width  = Math.min(depth/20*100,100)+'%';
+  });
+
+  es.addEventListener('metrics', ev => {
+    const { total, approved } = JSON.parse(ev.data);
+    document.getElementById('m-total').textContent    = total;
+    document.getElementById('m-approved').textContent = approved;
+  });
+
+  es.addEventListener('log', ev => {
+    const { service, entry } = JSON.parse(ev.data);
+    const panel = document.getElementById('log-panel');
+    const title = document.getElementById('log-panel-title');
+    if (panel.classList.contains('open') && title.textContent.includes(NODES.find(n=>n.id===service)?.label||service)) {
+      appendLog(document.getElementById('log-list'), entry.ts, entry.line);
+    }
+  });
+
+  es.addEventListener('narration', ev => {
+    document.getElementById('narration').textContent = '▶ ' + JSON.parse(ev.data).text;
+  });
+}
+
+function addCard(e, type) {
+  const feed = document.getElementById('event-feed');
+  const div  = document.createElement('div');
+  div.className = `event-card ${type}`;
+
+  let label = '';
+  if (type==='docker')  label = `Docker: ${e.action}`;
+  else if (type==='circuit') label = `Circuit → ${e.label||e.state||''}`;
+  else if (type==='sqs') label = `SQS ${e.direction||''}: ${e.label||''}`;
+  else if (e.from)       label = `${e.from} → ${e.to}: ${e.label||''}`;
+  else                   label = `${e.method||''} ${e.path||''} ${e.status!=null?'→ '+e.status:''}${e.label?' ['+e.label+']':''}`;
+
+  const svc = e.service || e.from || '';
+  const svcKey = svc.replace('-service','');
+  const time = new Date().toLocaleTimeString();
+  div.innerHTML = `
+    <div class="event-row">
+      <span class="event-service ${svcKey}">${svc||'system'}</span>
+      <span class="event-time">${time}</span>
+    </div>
+    <div class="event-label"><span>${esc(label)}</span></div>
+  `;
+  feed.prepend(div);
+  while (feed.children.length > 60) feed.lastElementChild.remove();
+}
+
+function updateCircuit(state) {
+  const lamp = document.getElementById('circuit-lamp');
+  const st   = document.getElementById('circuit-state');
+  lamp.className = `circuit-lamp ${state}`;
+  st.className   = `circuit-state ${state}`;
+  st.textContent = state.toUpperCase();
+}
+
+async function runScenario(name, el) {
+  el.classList.add('running');
+  try { await fetch(`/api/scenario/${name}`, { method: 'POST' }); } catch {}
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab==='scenarios'));
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id==='tab-scenarios'));
+  setTimeout(() => el.classList.remove('running'), 20000);
+}
+
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.tab;
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b===btn));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id===`tab-${tab}`));
+  });
+});
+
+window.addEventListener('resize', resize);
+resize();
+render();
+connect();
+</script>
+</body>
+</html>
